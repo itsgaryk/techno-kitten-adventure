@@ -114,27 +114,43 @@ export const loader = {
 	pending: new Set(),
 	/** The part of it that the next frame needs. */
 	urgent: new Set(),
-	failed: null,
-	async open() { this.manifest = await (await this.fetch('manifest.json')).json(); },
-	async fetch(path) {
+	/** What could not be loaded, with the function that tries again. */
+	broken: new Map(),
+	async open() { this.manifest = JSON.parse(await (await this.fetch('manifest.json')).text()); },
+	/** Fetch a file as a blob. How far it is goes into item.progress. */
+	async fetch(path, item = {}) {
 		for (let attempt = 0; ; attempt++) {
 			try {
 				const response = await fetch(`${this.base}${path}?v=${this.version}`);
-				if (response.ok) return response;
-				throw new Error(`${path}: HTTP ${response.status}`);
+				if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+				const progress = item.progress = { loaded: 0, total: +response.headers.get('content-length') };
+				const parts = [];
+				for (let reader = response.body.getReader(), part; !(part = await reader.read()).done;) {
+					parts.push(part.value);
+					progress.loaded += part.value.length;
+				}
+				return new Blob(parts, { type: response.headers.get('content-type') ?? '' });
 			} catch (error) {
 				if (attempt === 2) throw error;
 				await new Promise(done => setTimeout(done, 500 * (attempt + 1)));
 			}
 		}
 	},
-	track(item, urgent, promise) {
+	/** Load an item, after `start` if that is given. The promise ends when it has loaded or failed. */
+	track(item, urgent, load, start) {
 		this.pending.add(item);
 		if (urgent) this.urgent.add(item);
-		promise.catch(error => { this.failed = error; console.error(error); }).then(() => {
-			this.pending.delete(item);
-			this.urgent.delete(item);
+		const run = () => load().then(() => this.forget(item), error => {
+			console.error(error);
+			if (this.pending.has(item)) this.broken.set(item, run);
 		});
+		return start ? start.then(run) : run();
+	},
+	forget(item) { for (const list of [this.pending, this.urgent, this.broken]) list.delete(item); },
+	retry() {
+		const again = [...this.broken.values()];
+		this.broken.clear();
+		for (const run of again) run();
 	}
 };
 
@@ -318,13 +334,14 @@ export class Texture2D {
 	Dispose() {
 		if (this.id) gl.deleteTexture(this.id);
 		this.id = null;
+		loader.forget(this);
 	}
 	static load(path) {
 		const [width, height, type] = loader.manifest.textures[path];
 		const texture = new Texture2D(null, width, height);
 		const isMenu = !path.startsWith('Graphics/') || path.startsWith('Graphics/Menu/');
 		const read = async () => {
-			const blob = await (await loader.fetch(`${path}.${type}`)).blob();
+			const blob = await loader.fetch(`${path}.${type}`, texture);
 			const bitmap = await createImageBitmap(blob, { premultiplyAlpha: 'premultiply' });
 			if (texture.id) {
 				texture.bind();
@@ -333,9 +350,8 @@ export class Texture2D {
 			}
 			bitmap.close();
 		};
-		const promise = isMenu ? read() : menuArt.then(read);
-		if (isMenu) menuArt = Promise.allSettled([menuArt, promise]);
-		loader.track(texture, isMenu, promise);
+		const loaded = loader.track(texture, isMenu, read, isMenu ? undefined : menuArt);
+		if (isMenu) menuArt = Promise.all([menuArt, loaded]);
 		return texture;
 	}
 }
@@ -544,11 +560,18 @@ const cues = {};
 
 class Song {
 	constructor(path) {
-		const read = async () => { this.url = URL.createObjectURL(await (await loader.fetch(`${path}.ogg`)).blob()); };
+		const read = async () => {
+			const blob = await loader.fetch(`${path}.ogg`, this);
+			if (!this.disposed) this.url = URL.createObjectURL(blob);
+		};
 		// The menu can start without its music; a stage cannot, because the song times its events.
-		loader.track(this, false, path.endsWith('/MenuSong') ? menuArt.then(read) : read());
+		loader.track(this, false, read, path.endsWith('/MenuSong') ? menuArt : undefined);
 	}
-	Dispose() { if (this.url) URL.revokeObjectURL(this.url); }
+	Dispose() {
+		this.disposed = true;
+		loader.forget(this);
+		if (this.url) URL.revokeObjectURL(this.url);
+	}
 }
 
 function openAudio() {
@@ -565,7 +588,7 @@ function openAudio() {
 	sounds.connect(master);
 	audio = { context, element, master, music, sounds, analyser, bins: new Uint8Array(256) };
 	for (const name of ['cat_01', 'cat_02', 'cat_03', 'cat_04'])
-		menuArt.then(() => loader.fetch(`Cues/${name}.ogg`)).then(r => r.arrayBuffer()).then(b => context.decodeAudioData(b))
+		menuArt.then(() => loader.fetch(`Cues/${name}.ogg`)).then(blob => blob.arrayBuffer()).then(b => context.decodeAudioData(b))
 			.then(buffer => { cues[name] = buffer; }, console.error);
 }
 

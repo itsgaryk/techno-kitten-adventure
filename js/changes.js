@@ -121,10 +121,14 @@ OptionsMenu.prototype.Update$OptionsMenu = function (dt, input, gameState) {
 	}
 };
 
+/** Draw a plain rectangle. */
+export function drawBlock(batch, x, y, width, height, color, part = WHITE) {
+	batch.Draw(soundTex, new Rectangle(Math.round(x), Math.round(y), Math.round(width), height), part, color);
+}
+
 OptionsMenu.prototype.DrawBackground = function (batch) {
 	batch.Draw(Global.optionsTex, Vector2.Zero, new Rectangle(0, 0, 1280, 720), Color.White);
-	const block = (x, y, width, height, part, color = Color.White) =>
-		batch.Draw(soundTex, new Rectangle(Math.round(x), Math.round(y), Math.round(width), height), part, color);
+	const block = (x, y, width, height, part, color = Color.White) => drawBlock(batch, x, y, width, height, color, part);
 	for (const [slider, name] of SLIDERS.entries()) {
 		const y = ROWS[slider];
 		const filled = TRACK.width * volumes[name] / 100;

@@ -3,6 +3,7 @@ import { Game1, GameState, Global, Keys } from './game.js';
 import { Keyboard, MediaPlayer, loader, open, view } from './xna.js';
 import { dragSlider, sliderAt } from './changes.js';
 import './wide.js';
+import { drawLoading, loadingButtonAt } from './loading.js';
 
 const canvas = document.getElementById('game');
 const status = document.getElementById('status');
@@ -80,6 +81,11 @@ addEventListener('keydown', e => {
 	if (e.code === 'Escape' && (document.fullscreenElement || performance.now() - screenChanged < 300)) return;
 	const key = keyFor(e.code);
 	if (key !== undefined) e.preventDefault();
+	if (loading) {
+		if (key === Keys.B) leaveLoading();
+		if (key === Keys.Space) loader.retry();
+		return;
+	}
 	press(e.code, key);
 });
 addEventListener('keyup', e => release(e.code));
@@ -95,7 +101,7 @@ function pointAt(e) {
 	const x = across * view.width - view.margin;
 	const y = down * 720;
 	// The kitten menu is drawn smaller in a window narrower than 16:9.
-	const zoom = game.gameState === CAT_SELECT ? Math.min(1, view.ratio) : 1;
+	const zoom = game.gameState === CAT_SELECT && !loading ? Math.min(1, view.ratio) : 1;
 	return { x: 640 + (x - 640) / zoom, y: 360 + (y - 360) / zoom };
 }
 
@@ -121,7 +127,15 @@ const arrowAt = ({ x, y }) => game.gameState === STAGE_SELECT && y > 200 && y < 
 let drag;
 
 addEventListener('pointerdown', e => {
-	if (!warned || e.target === back || e.target === fullscreen || e.button > 0) return;
+	if (e.target === back || e.target === fullscreen || e.button > 0) return;
+	if (!warned || !loading) loader.retry(); // the message asks for a click
+	if (!warned) return;
+	if (loading) {
+		const button = loadingButtonAt(pointAt(e), loading.failed);
+		if (button === 'retry') loader.retry();
+		if (button === 'back') leaveLoading();
+		return;
+	}
 	const { gameState } = game;
 	if (gameState === OPENING) { press('pointer', Keys.S); return; }
 	if (gameState === PLAY) { press('pointer', Keys.Space); return; }
@@ -164,6 +178,7 @@ addEventListener('pointermove', e => {
 	}
 	if (!warned || e.pointerType !== 'mouse' || !menus[game.gameState]) return;
 	const point = pointAt(e);
+	if (loading) { canvas.style.cursor = loadingButtonAt(point, loading.failed) ? 'pointer' : ''; return; }
 	const slider = game.gameState === GameState.OPTIONS ? sliderAt(point) : -1;
 	const item = slider >= 0 ? slider : itemAt(point);
 	if (item >= 0 && !picking()) game[menus[game.gameState]].index_ = item;
@@ -173,7 +188,7 @@ addEventListener('contextmenu', e => e.preventDefault());
 back.addEventListener('click', () => {
 	back.blur(); // or Space would press the button again
 	MediaPlayer.unlock();
-	tap(backKey());
+	if (loading) leaveLoading(); else tap(backKey());
 });
 
 // ---- full screen ----
@@ -260,7 +275,6 @@ function stop(message) {
 }
 
 function frame(now) {
-	if (loader.failed) { stop('Something did not load. Check your connection and reload the page.'); return; }
 	try {
 		step(now);
 	} catch (error) {
@@ -270,10 +284,62 @@ function frame(now) {
 	requestAnimationFrame(frame);
 }
 
+// ---- waiting for files ----
+
+const LOADING = 'Loading…';
+const LOADING_FAILED = 'Something did not load. Check your connection, then click or tap to try again.';
+/** A stage that is ready within this time never shows the loading screen. Once shown, it stays long enough to be seen. */
+const LOADING_DELAY = 300;
+const LOADING_MINIMUM = 600;
+
+/** The wait for a stage: when it started, when its screen appeared, what it is for and whether that failed. */
+let loading = null;
+let leaving = false;
+
+/** Go back to the stage menu without waiting. */
+function leaveLoading() {
+	if (game.gameState !== CAT_SELECT) return;
+	leaving = true;
+	tap(Keys.B);
+}
+
+/** Show that a stage is loading. Returns false once the game can go on. */
+function waitForStage(now) {
+	const { pending, broken } = loader;
+	const done = !pending.size && (!loading?.shown || now - loading.shown > LOADING_MINIMUM);
+	if (done || leaving) { loading = null; return false; }
+	loading ??= { start: now, shown: 0, items: new Set(), loaded: 0 };
+	for (const item of pending) loading.items.add(item);
+	loading.failed = broken.size > 0;
+	if (!loading.shown && now - loading.start < LOADING_DELAY) return true;
+	loading.shown ||= now;
+
+	let loaded = 0;
+	let total = 0;
+	for (const item of loading.items) {
+		const size = item.progress?.total || 100000; // a guess until its download starts
+		total += size;
+		loaded += pending.has(item) ? Math.min(size, item.progress?.loaded ?? 0) : size;
+	}
+	loading.loaded = Math.max(loading.loaded, loaded / total); // never backwards
+	drawLoading(game, (now - loading.shown) / 1000, loading.loaded, loading.failed);
+	return true;
+}
+
+/** Wait for what the next frame needs. Returns false once it is there. */
+function waitForFiles(now) {
+	const { urgent, broken } = loader;
+	if (game.gameState === CAT_SELECT || game.gameState === PLAY) {
+		status.hidden = true;
+		return waitForStage(now);
+	}
+	status.hidden = urgent.size === 0;
+	status.textContent = [...urgent].some(item => broken.has(item)) ? LOADING_FAILED : LOADING;
+	return urgent.size > 0;
+}
+
 function step(now) {
-	const waiting = game.gameState === CAT_SELECT || game.gameState === PLAY ? loader.pending : loader.urgent;
-	status.hidden = waiting.size === 0;
-	if (waiting.size) { last = now; return; }
+	if (waitForFiles(now)) { last = now; return; }
 
 	const seconds = (now - last) / 1000;
 	if (seconds < 1 / 75) return; // about 60 updates a second on any screen, since scores round per frame
@@ -281,6 +347,7 @@ function step(now) {
 	if (!warned && accepted) endWarning();
 	if (!warned) return;
 	game.tick(Math.min(seconds, 0.1));
+	leaving = false;
 
 	if (game.gameState !== lastState) {
 		lastState = game.gameState;

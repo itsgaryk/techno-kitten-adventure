@@ -63,7 +63,7 @@ wrap(StaticBackgroundElement, 'Draw', (draw, self, batch) => {
 
 /** Enlarge a still picture evenly until it fills the window. The height `y` stays where it is.
  *  The outermost pixels are left out, because compression mixes them with what lies next to them. */
-function fill(batch, texture, y) {
+export function fill(batch, texture, y) {
 	batch.Draw(texture, new Vector2(640, y), new Rectangle(2, 2, 1276, 716), Color.White, 0, new Vector2(638, (y / 720) * 716),
 		Math.max(1, view.ratio) * 720 / 716, SpriteEffects.None, 0);
 }
