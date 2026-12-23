@@ -21,7 +21,8 @@
 	#warning h1 { margin: 0; font-size: clamp(26px, min(6vw, 10vh), 76px); line-height: 1.1; font-weight: 900; text-transform: uppercase; color: #ffd400; }
 	#warning p { margin: 0; max-width: 46em; font-size: clamp(14px, min(2.2vw, 4.4vh), 24px); }
 	#warning p + p { color: #ff8fbe; }
-	#warning strong { font-size: clamp(16px, min(2.4vw, 5vh), 26px); text-decoration: underline; text-underline-offset: 5px; }
+	#warning strong { font-size: clamp(16px, min(2.4vw, 5vh), 26px); text-decoration: underline; text-underline-offset: 5px; animation: fade 1.5s ease-in-out infinite alternate; }
+	@keyframes fade { to { opacity: .05; } }
 	[hidden] { display: none !important; }
 	@media (hover: hover) and (pointer: fine) { #back:not(.pause) { display: none; } }
 </style>
