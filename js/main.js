@@ -7,6 +7,7 @@ import './wide.js';
 const canvas = document.getElementById('game');
 const status = document.getElementById('status');
 const back = document.getElementById('back');
+const fullscreen = document.getElementById('fullscreen');
 const warning = document.getElementById('warning');
 const { OPENING, STAGE_SELECT, CAT_SELECT, PLAY, PAUSE } = GameState;
 
@@ -75,6 +76,8 @@ function endWarning() {
 
 addEventListener('keydown', e => {
 	if (!warned || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+	// Escape has just left full screen, which pauses by itself.
+	if (e.code === 'Escape' && (document.fullscreenElement || performance.now() - screenChanged < 300)) return;
 	const key = keyFor(e.code);
 	if (key !== undefined) e.preventDefault();
 	press(e.code, key);
@@ -115,7 +118,7 @@ const arrowAt = ({ x, y }) => game.gameState === STAGE_SELECT && y > 200 && y < 
 let drag;
 
 addEventListener('pointerdown', e => {
-	if (!warned || e.target === back || e.button > 0) return;
+	if (!warned || e.target === back || e.target === fullscreen || e.button > 0) return;
 	const { gameState } = game;
 	if (gameState === OPENING) { press('pointer', Keys.S); return; }
 	if (gameState === PLAY) { press('pointer', Keys.Space); return; }
@@ -170,6 +173,27 @@ back.addEventListener('click', () => {
 	tap(backKey());
 });
 
+// ---- full screen ----
+// Pauses the flight on the way in and out, because the picture changes size and the pointer is busy.
+
+let screenChanged = -Infinity;
+
+const pause = () => { if (game?.gameState === PLAY) tap(Keys.S); };
+
+fullscreen.addEventListener('click', async () => {
+	fullscreen.blur(); // or Space would press the button again
+	MediaPlayer.unlock();
+	if (document.fullscreenElement) { document.exitFullscreen(); return; }
+	pause();
+	try { await document.documentElement.requestFullscreen(); } catch (error) { console.warn('No full screen:', error); }
+});
+document.addEventListener('fullscreenchange', () => {
+	screenChanged = performance.now();
+	fullscreen.title = document.fullscreenElement ? 'Leave full screen' : 'Full screen';
+	fullscreen.ariaLabel = fullscreen.title;
+	if (!document.fullscreenElement) pause();
+});
+
 // ---- page ----
 
 function resize() {
@@ -187,7 +211,7 @@ addEventListener('resize', resize);
 document.addEventListener('visibilitychange', () => {
 	if (!warned) return;
 	MediaPlayer.hidden = document.hidden;
-	if (document.hidden) { save(); MediaPlayer.sync(); } else if (game.gameState === PLAY) tap(Keys.S);
+	if (document.hidden) { save(); MediaPlayer.sync(); } else pause();
 });
 addEventListener('pagehide', save);
 
@@ -231,6 +255,7 @@ function step(now) {
 		canvas.style.cursor = '';
 	}
 	back.hidden = game.gameState === OPENING;
+	fullscreen.hidden = back.hidden || !document.fullscreenEnabled; // an iPhone has no full screen for pages
 	back.classList.toggle('pause', game.gameState === PLAY || game.gameState === PAUSE);
 }
 

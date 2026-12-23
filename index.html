@@ -13,7 +13,11 @@
 	canvas { display: block; width: min(100vw, 355.556vh); width: min(100vw, 355.556dvh); height: min(100vh, 62.5vw); height: min(100dvh, 62.5vw); }
 	#status { position: fixed; left: 50%; transform: translateX(-50%); padding: 6px 14px; border-radius: 99px; background: rgb(0 0 0 / .7); text-align: center; }
 	#status { top: 50%; }
-	#back { position: fixed; top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); width: 48px; height: 48px; border: 0; border-radius: 50%; background: rgb(0 0 0 / .5); color: #fff; font-size: 20px; }
+	button { position: fixed; top: max(10px, env(safe-area-inset-top)); width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: rgb(0 0 0 / .5); color: #fff; font-size: 20px; cursor: pointer; }
+	#back { left: max(10px, env(safe-area-inset-left)); }
+	#fullscreen { right: max(10px, env(safe-area-inset-right)); border-radius: 4px; display: grid; place-items: center; }
+	#fullscreen svg { width: 24px; fill: none; stroke: currentColor; stroke-width: 2.5; pointer-events: none; }
+	:fullscreen .enter, :root:not(:fullscreen) .leave { display: none; }
 	#warning { position: fixed; inset: 0; display: grid; place-content: safe center; justify-items: center; gap: clamp(6px, 2vh, 18px); padding: 16px; background: #000; text-align: center; cursor: pointer; transition: opacity .8s; }
 	#warning.done { opacity: 0; pointer-events: none; }
 	#warning:not(.done) ~ #status { top: auto; bottom: 24px; }
@@ -30,6 +34,12 @@
 <body>
 <canvas id="game" width="1280" height="720"></canvas>
 <button id="back" type="button" aria-label="Back or pause" hidden>❚❚</button>
+<button id="fullscreen" type="button" aria-label="Full screen" title="Full screen" hidden>
+	<svg viewBox="0 0 24 24" aria-hidden="true">
+		<path class="enter" d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/>
+		<path class="leave" d="M9 3v6H3M21 9h-6V3M15 21v-6h6M3 15h6v6"/>
+	</svg>
+</button>
 <div id="warning" role="alert">
 	<svg viewBox="0 0 120 106" aria-hidden="true">
 		<path d="M60 7 113 99H7z" fill="#ffd400" stroke="#ffd400" stroke-width="12" stroke-linejoin="round"/>
