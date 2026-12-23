@@ -89,8 +89,11 @@ addEventListener('blur', () => { active.clear(); Keyboard.releaseAll(); });
 
 function pointAt(e) {
 	const box = canvas.getBoundingClientRect();
-	const x = (e.clientX - box.left) * view.width / box.width - view.margin;
-	const y = (e.clientY - box.top) * 720 / box.height;
+	const [across, down] = isTurned()
+		? [(e.clientY - box.top) / box.height, (box.right - e.clientX) / box.width]
+		: [(e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height];
+	const x = across * view.width - view.margin;
+	const y = down * 720;
 	// The kitten menu is drawn smaller in a window narrower than 16:9.
 	const zoom = game.gameState === CAT_SELECT ? Math.min(1, view.ratio) : 1;
 	return { x: 640 + (x - 640) / zoom, y: 360 + (y - 360) / zoom };
@@ -175,24 +178,54 @@ back.addEventListener('click', () => {
 
 // ---- full screen ----
 // Pauses the flight on the way in and out, because the picture changes size and the pointer is busy.
+// On a phone held upright it also turns the game to landscape: with the browser's own lock, or else by turning the page.
+// An iPhone has neither that lock nor full screen for pages, so there the button only turns the page.
 
+const root = document.documentElement;
+const upright = matchMedia('(orientation: portrait)');
+const phone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
 let screenChanged = -Infinity;
+/** Turn the page for as long as the phone is upright. */
+let turning = false;
 
 const pause = () => { if (game?.gameState === PLAY) tap(Keys.S); };
+const isTurned = () => root.classList.contains('turned');
 
-fullscreen.addEventListener('click', async () => {
+function updateScreen() {
+	const turned = turning && upright.matches;
+	const full = turned || !!document.fullscreenElement;
+	root.classList.toggle('turned', turned);
+	root.classList.toggle('full', full);
+	fullscreen.title = full ? 'Leave full screen' : 'Full screen';
+	fullscreen.ariaLabel = fullscreen.title;
+	resize();
+}
+
+async function enterFullScreen() {
+	const turn = phone && upright.matches;
+	try {
+		await root.requestFullscreen();
+		if (turn) await screen.orientation.lock('landscape');
+	} catch (error) {
+		console.warn('No full screen or no landscape lock:', error);
+		turning = turn;
+		updateScreen();
+	}
+}
+
+fullscreen.addEventListener('click', () => {
 	fullscreen.blur(); // or Space would press the button again
 	MediaPlayer.unlock();
-	if (document.fullscreenElement) { document.exitFullscreen(); return; }
 	pause();
-	try { await document.documentElement.requestFullscreen(); } catch (error) { console.warn('No full screen:', error); }
+	if (document.fullscreenElement) document.exitFullscreen(); // this ends the lock too
+	else if (isTurned()) { turning = false; updateScreen(); } else enterFullScreen();
 });
 document.addEventListener('fullscreenchange', () => {
 	screenChanged = performance.now();
-	fullscreen.title = document.fullscreenElement ? 'Leave full screen' : 'Full screen';
-	fullscreen.ariaLabel = fullscreen.title;
-	if (!document.fullscreenElement) pause();
+	if (!document.fullscreenElement) { turning = false; pause(); }
+	updateScreen();
 });
+upright.addEventListener('change', updateScreen);
 
 // ---- page ----
 
@@ -255,7 +288,7 @@ function step(now) {
 		canvas.style.cursor = '';
 	}
 	back.hidden = game.gameState === OPENING;
-	fullscreen.hidden = back.hidden || !document.fullscreenEnabled; // an iPhone has no full screen for pages
+	fullscreen.hidden = back.hidden || !(document.fullscreenEnabled || (phone && upright.matches));
 	back.classList.toggle('pause', game.gameState === PLAY || game.gameState === PAUSE);
 }
 
