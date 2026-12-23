@@ -1,0 +1,249 @@
+// Starts the game and connects it to the page: frame loop, keyboard, mouse, touch and saving.
+import { Game1, GameState, Global, Keys } from './game.js';
+import { Keyboard, MediaPlayer, loader, open, view } from './xna.js';
+import { dragSlider, sliderAt } from './changes.js';
+import './wide.js';
+
+const canvas = document.getElementById('game');
+const status = document.getElementById('status');
+const back = document.getElementById('back');
+const warning = document.getElementById('warning');
+const { OPENING, STAGE_SELECT, CAT_SELECT, PLAY, PAUSE } = GameState;
+
+let game;
+/** The volume warning stays until a click or tap. That also lets the browser play sound. */
+let accepted = false;
+let warned = false;
+
+const menus = {
+	[GameState.MAIN_MENU]: 'mainMenu', [STAGE_SELECT]: 'stageSelectMenu', [CAT_SELECT]: 'catSelectMenu',
+	[PAUSE]: 'pauseMenu', [GameState.OPTIONS]: 'optionsMenu', [GameState.CREDITS]: 'creditsMenu',
+	[GameState.LEADERBOARDS]: 'leaderboardsMenu'
+};
+
+function save() {
+	if (game && game.gameState !== OPENING) game.scoreSystem.SaveInfo();
+}
+
+// ---- keyboard ----
+// The game's own keys are Space (A), B (B), S (Start) and the arrows. Enter and Escape are extras.
+
+const KEYS = { Space: Keys.Space, KeyB: Keys.B, KeyS: Keys.S, ArrowLeft: Keys.Left, ArrowRight: Keys.Right, ArrowUp: Keys.Up, ArrowDown: Keys.Down };
+const active = new Map();
+
+function keyFor(code) {
+	if (code === 'Space' && game.gameState === OPENING) return Keys.S;
+	if (code === 'Enter') return game.gameState === OPENING ? Keys.S : Keys.Space;
+	if (code === 'Escape' || code === 'Backspace') return backKey();
+	return KEYS[code];
+}
+
+const backKey = () => (game.gameState === PLAY || game.gameState === PAUSE ? Keys.S : Keys.B);
+
+function press(source, key) {
+	MediaPlayer.unlock();
+	if (key === undefined) return;
+	active.set(source, key);
+	Keyboard.press(key);
+}
+
+function release(source) {
+	const key = active.get(source);
+	active.delete(source);
+	if (key !== undefined && ![...active.values()].includes(key)) Keyboard.release(key);
+}
+
+function tap(key) {
+	Keyboard.press(key);
+	Keyboard.release(key);
+}
+
+warning.addEventListener('click', () => {
+	accepted = true;
+	if (game) MediaPlayer.unlock();
+});
+
+/** Fade the volume warning out and go straight to the main menu, past the logos and the "press start" screen. */
+function endWarning() {
+	warned = true;
+	warning.classList.add('done');
+	MediaPlayer.unlock();
+	MediaPlayer.hidden = document.hidden;
+	game.splashScreen = false;
+	tap(Keys.S);
+}
+
+addEventListener('keydown', e => {
+	if (!warned || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+	const key = keyFor(e.code);
+	if (key !== undefined) e.preventDefault();
+	press(e.code, key);
+});
+addEventListener('keyup', e => release(e.code));
+addEventListener('blur', () => { active.clear(); Keyboard.releaseAll(); });
+
+// ---- mouse and touch ----
+
+function pointAt(e) {
+	const box = canvas.getBoundingClientRect();
+	const x = (e.clientX - box.left) * view.width / box.width - view.margin;
+	const y = (e.clientY - box.top) * 720 / box.height;
+	// The kitten menu is drawn smaller in a window narrower than 16:9.
+	const zoom = game.gameState === CAT_SELECT ? Math.min(1, view.ratio) : 1;
+	return { x: 640 + (x - 640) / zoom, y: 360 + (y - 360) / zoom };
+}
+
+function itemAt({ x, y }) {
+	const menu = game[menus[game.gameState]];
+	return menu.menuItems_.findIndex(({ CollisionRect: r }) =>
+		x >= r.X - 10 && x <= r.X + r.Width + 10 && y >= r.Y - 10 && y <= r.Y + r.Height + 10);
+}
+
+// SELECT and BACK are words in the background picture of the two selection menus.
+const picking = () => game.gameState === STAGE_SELECT || game.gameState === CAT_SELECT;
+
+function wordAt({ x, y }) {
+	if (!picking() || y < 590 || y > 660) return undefined;
+	if (x > 180 && x < 343) return Keys.Space;
+	if (x > 980 && x < 1100) return Keys.B;
+	return undefined;
+}
+
+const arrowAt = ({ x, y }) => game.gameState === STAGE_SELECT && y > 200 && y < 360 && (x < 140 || x > 1140);
+
+/** The volume slider that the pointer holds. */
+let drag;
+
+addEventListener('pointerdown', e => {
+	if (!warned || e.target === back || e.button > 0) return;
+	const { gameState } = game;
+	if (gameState === OPENING) { press('pointer', Keys.S); return; }
+	if (gameState === PLAY) { press('pointer', Keys.Space); return; }
+	MediaPlayer.unlock();
+	const menu = game[menus[gameState]];
+	if (!menu) return;
+	const point = pointAt(e);
+	const slider = gameState === GameState.OPTIONS ? sliderAt(point) : -1;
+	if (slider >= 0) {
+		if (drag) return;
+		drag = { slider, pointer: e.pointerId };
+		canvas.setPointerCapture(e.pointerId);
+		menu.index_ = slider;
+		dragSlider(slider, point);
+		return;
+	}
+	const word = wordAt(point);
+	const item = itemAt(point);
+	if (word !== undefined) tap(word);
+	else if (item >= 0) {
+		// In the selection menus the first click highlights a picture, and SELECT or a second click opens it.
+		const open = !picking() || menu.index_ === item;
+		menu.index_ = item;
+		if (open) tap(Keys.Space);
+	} else if (arrowAt(point)) {
+		menu.index_ = point.x < 140 ? 0 : 2;
+		tap(point.x < 140 ? Keys.Left : Keys.Right);
+	} else if (!menu.menuItems_.length) tap(Keys.Space);
+});
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, e => {
+	release('pointer');
+	if (drag?.pointer !== e.pointerId) return;
+	drag = undefined;
+	Global.PlayCatSound(); // lets the player hear the new volume
+});
+addEventListener('pointermove', e => {
+	if (drag) {
+		if (drag.pointer === e.pointerId) dragSlider(drag.slider, pointAt(e));
+		return;
+	}
+	if (!warned || e.pointerType !== 'mouse' || !menus[game.gameState]) return;
+	const point = pointAt(e);
+	const slider = game.gameState === GameState.OPTIONS ? sliderAt(point) : -1;
+	const item = slider >= 0 ? slider : itemAt(point);
+	if (item >= 0 && !picking()) game[menus[game.gameState]].index_ = item;
+	canvas.style.cursor = item >= 0 || wordAt(point) !== undefined || arrowAt(point) ? 'pointer' : '';
+});
+addEventListener('contextmenu', e => e.preventDefault());
+back.addEventListener('click', () => {
+	back.blur(); // or Space would press the button again
+	MediaPlayer.unlock();
+	tap(backKey());
+});
+
+// ---- page ----
+
+function resize() {
+	const { clientWidth, clientHeight } = canvas;
+	if (!clientWidth || !clientHeight) return;
+	view.resize(clientWidth / clientHeight);
+	const height = Math.min(1080, Math.max(360, Math.round(clientHeight * devicePixelRatio)));
+	const width = Math.round(height * clientWidth / clientHeight);
+	if (canvas.width === width && canvas.height === height) return;
+	canvas.width = width;
+	canvas.height = height;
+}
+addEventListener('resize', resize);
+
+document.addEventListener('visibilitychange', () => {
+	if (!warned) return;
+	MediaPlayer.hidden = document.hidden;
+	if (document.hidden) { save(); MediaPlayer.sync(); } else if (game.gameState === PLAY) tap(Keys.S);
+});
+addEventListener('pagehide', save);
+
+// ---- frame loop ----
+
+let last = 0;
+let lastState = OPENING;
+
+function stop(message) {
+	MediaPlayer.Stop();
+	status.textContent = message;
+	status.hidden = false;
+}
+
+function frame(now) {
+	if (loader.failed) { stop('Something did not load. Check your connection and reload the page.'); return; }
+	try {
+		step(now);
+	} catch (error) {
+		stop('The game stopped because of an error. Reload the page to start again.');
+		throw error;
+	}
+	requestAnimationFrame(frame);
+}
+
+function step(now) {
+	const waiting = game.gameState === CAT_SELECT || game.gameState === PLAY ? loader.pending : loader.urgent;
+	status.hidden = waiting.size === 0;
+	if (waiting.size) { last = now; return; }
+
+	const seconds = (now - last) / 1000;
+	if (seconds < 1 / 75) return; // about 60 updates a second on any screen, since scores round per frame
+	last = now;
+	if (!warned && accepted) endWarning();
+	if (!warned) return;
+	game.tick(Math.min(seconds, 0.1));
+
+	if (game.gameState !== lastState) {
+		lastState = game.gameState;
+		save();
+		canvas.style.cursor = '';
+	}
+	back.hidden = game.gameState === OPENING;
+	back.classList.toggle('pause', game.gameState === PLAY || game.gameState === PAUSE);
+}
+
+try {
+	await open(canvas);
+	resize();
+	MediaPlayer.hidden = true; // no music behind the warning
+	game = new Game1().$ctor();
+	game.onExit = () => location.reload();
+	game.Initialize();
+	requestAnimationFrame(frame);
+	window.game = game;
+} catch (error) {
+	console.error(error);
+	status.textContent = error.message;
+}
